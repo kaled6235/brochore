@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>الديار الكويتية | البروشور</title>
+<style>
+  :root { --w: min(40vw, 50vh); }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; height: 100dvh; overflow: hidden; background: #d9dac4;
+         font-family: Cairo, Tahoma, Arial, sans-serif; color: #00114F; }
+
+  #stage { position: absolute; inset: 0; perspective: 2200px; direction: ltr;
+           cursor: grab; touch-action: none; }
+  #stage.drag { cursor: grabbing; }
+  #rot, #book, .leaf { transform-style: preserve-3d; }
+  #rot { position: absolute; left: 50%; top: 45%; width: 0; height: 0; }
+  #book { position: absolute; width: 0; height: 0; }
+
+  .leaf { position: absolute; width: var(--w); height: calc(var(--w) * 1.41414);
+          left: calc(var(--w) * -1); top: calc(var(--w) * -0.70707);
+          transform-origin: 100% 50%; }
+  .face { position: absolute; inset: 0; backface-visibility: hidden;
+          -webkit-backface-visibility: hidden; background-color: #F1EFE2;
+          background-repeat: no-repeat; background-size: 200% 100%; }
+  .front { transform: translateZ(0.5px); }
+  .rear  { transform: rotateY(180deg) translateZ(0.5px); }
+  #cover { background-color: #00114F; }
+  #cover, #inLeft  { background-position: 0% 0; }
+  #back,  #inRight { background-position: 100% 0; }
+
+  .face::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+                 opacity: var(--shade, 0.3); }
+  .spine-r::after { background: linear-gradient(to left, rgba(0,0,0,.45), transparent 28%); }
+  .spine-l::after { background: linear-gradient(to right, rgba(0,0,0,.45), transparent 28%); }
+
+  #shadow { position: absolute; left: 50%; bottom: 10vh; width: calc(var(--w) * 1.5);
+            height: 34px; border-radius: 50%; background: rgba(0,0,0,.38);
+            filter: blur(18px); pointer-events: none; }
+
+  #bar { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+         display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+         gap: 8px; width: max-content; max-width: 96vw; padding: 10px 12px;
+         background: rgba(255,255,255,.93); border-radius: 12px; font-size: 14px; }
+  button { font: inherit; border: 1px solid #00114F; background: #fff; color: #00114F;
+           border-radius: 8px; padding: 5px 12px; cursor: pointer; }
+  button:hover, button[aria-pressed=true] { background: #00114F; color: #D3C27A; }
+  #fold { width: 130px; accent-color: #9F942B; }
+  #msg { position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+         width: max-content; max-width: 92vw; padding: 10px 14px; border-radius: 8px;
+         background: #fff; color: #9b1c1c; font-size: 14px; }
+  #msg:empty { display: none; }
+  body.clean #bar { display: none; }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="shadow"></div>
+  <div id="rot">
+    <div id="book">
+      <div class="leaf">
+        <div class="face front spine-r" id="inLeft"></div>
+        <div class="face rear spine-l" id="back"></div>
+      </div>
+      <div class="leaf" id="mover">
+        <div class="face front spine-r" id="cover"></div>
+        <div class="face rear spine-l" id="inRight"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="msg" role="alert"></div>
+
+<div id="bar">
+  <button data-view="cover">الغلاف</button>
+  <button data-view="open">افتح</button>
+  <button data-view="back">الظهر</button>
+  <label for="fold">الطي</label>
+  <input type="range" id="fold" min="0" max="100" value="0">
+  <button id="show" aria-pressed="false">عرض تلقائي</button>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const stage = $('stage'), fold = $('fold');
+
+/* تحميل الصور: يجرب jpg ثم png ثم jpeg */
+function loadSheet(name, faces, exts = ['jpg', 'png', 'jpeg']) {
+  if (!exts.length) {
+    $('msg').textContent += `الصورة ${name}.jpg غير موجودة بجانب index.html. `;
+    return;
+  }
+  const url = `${name}.${exts[0]}`;
+  const img = new Image();
+  img.onload = () => faces.forEach(id => $(id).style.backgroundImage = `url("${url}")`);
+  img.onerror = () => loadSheet(name, faces, exts.slice(1));
+  img.src = url;
+}
+loadSheet('outside', ['cover', 'back']);
+loadSheet('inside', ['inLeft', 'inRight']);
+
+const views = {
+  cover: { open: 0,    ry: 22,  rx: -6 },
+  half:  { open: 0.55, ry: -12, rx: -10 },
+  open:  { open: 1,    ry: 0,   rx: -8 },
+  back:  { open: 0,    ry: 200, rx: -6 }
+};
+const target = { ...views.cover, zoom: 1 };
+const now = { ...target };
+const floating = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+let timer = null;
+
+function setView(name) {
+  Object.assign(target, views[name]);
+  fold.value = target.open * 100;
+}
+function stopShow() {
+  clearInterval(timer);
+  timer = null;
+  $('show').setAttribute('aria-pressed', false);
+}
+document.querySelectorAll('[data-view]').forEach(b =>
+  b.addEventListener('click', () => { stopShow(); setView(b.dataset.view); }));
+fold.addEventListener('input', () => { stopShow(); target.open = fold.value / 100; });
+$('show').addEventListener('click', () => {
+  if (timer) return stopShow();
+  const order = ['cover', 'half', 'open', 'half', 'cover', 'back'];
+  let i = 0;
+  setView(order[0]);
+  timer = setInterval(() => setView(order[++i % order.length]), 3000);
+  $('show').setAttribute('aria-pressed', true);
+});
+addEventListener('keydown', e => {
+  if (e.code === 'KeyH') document.body.classList.toggle('clean');
+});
+
+/* اللف بالماوس أو الإصبع، والتقريب بالعجلة */
+let last = null;
+stage.addEventListener('pointerdown', e => {
+  stopShow();
+  last = [e.clientX, e.clientY];
+  stage.setPointerCapture(e.pointerId);
+  stage.classList.add('drag');
+});
+stage.addEventListener('pointermove', e => {
+  if (!last) return;
+  target.ry += (e.clientX - last[0]) * 0.4;
+  target.rx = Math.max(-70, Math.min(70, target.rx - (e.clientY - last[1]) * 0.3));
+  last = [e.clientX, e.clientY];
+});
+const endDrag = () => { last = null; stage.classList.remove('drag'); };
+stage.addEventListener('pointerup', endDrag);
+stage.addEventListener('pointercancel', endDrag);
+stage.addEventListener('dblclick', () => {
+  stopShow();
+  setView(target.open > 0.5 ? 'cover' : 'open');
+});
+stage.addEventListener('wheel', e => {
+  e.preventDefault();
+  target.zoom = Math.max(0.5, Math.min(2, target.zoom - e.deltaY * 0.001));
+}, { passive: false });
+
+/* الحركة والطيران */
+let before = performance.now();
+const lift = floating ? 1 : 0;
+function frame(t) {
+  const k = 1 - Math.exp(-Math.max(0, t - before) / 280);
+  before = t;
+  for (const key in target) now[key] += (target[key] - now[key]) * k;
+
+  const bob  = Math.sin(t / 1100) * 14 * lift;
+  const sway = Math.sin(t / 1900) * 3 * lift;
+  const tilt = Math.sin(t / 1500) * 1.2 * lift;
+
+  $('rot').style.transform =
+    `translateY(${bob}px) scale3d(${now.zoom},${now.zoom},${now.zoom}) ` +
+    `rotateX(${now.rx}deg) rotateY(${now.ry + sway}deg) rotateZ(${tilt}deg)`;
+  $('book').style.transform =
+    `translateX(calc(var(--w) * ${(1 - now.open) / 2}))`;
+  $('mover').style.transform = `rotateY(${1.5 + now.open * 175}deg)`;
+  $('book').style.setProperty('--shade', 0.2 + 0.5 * Math.sin(Math.PI * now.open));
+
+  const s = (0.7 + now.open * 0.5) * now.zoom * (1 + bob / 140);
+  $('shadow').style.transform = `translateX(-50%) scale(${s},1)`;
+  $('shadow').style.opacity = 0.8 + bob / 70;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
